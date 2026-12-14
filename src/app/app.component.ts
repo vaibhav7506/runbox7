@@ -47,7 +47,7 @@ import { map, take, skip, mergeMap, filter, tap, throttleTime, debounceTime, dis
 import { WebSocketSearchService } from './websocketsearch/websocketsearch.service';
 import { WebSocketSearchMailList } from './websocketsearch/websocketsearchmaillist';
 
-import { from, Observable, lastValueFrom } from 'rxjs';
+import { Observable, lastValueFrom } from 'rxjs';
 import { xapianLoadedSubject } from './xapian/xapianwebloader';
 import { SwPush } from '@angular/service-worker';
 import { exportKeysFromJWK } from './webpush/vapid.tools';
@@ -86,6 +86,9 @@ const TOOLBAR_LIST_BUTTON_WIDTH = 30;
 export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectListener, DoCheck {
   showSelectOperations: boolean;
   showSelectMarkOpMenu: boolean;
+
+  private notificationRegistrationInProgress = false;
+  private notificationsRegistered = false;
 
   lastSearchText = '';
   searchText = '';
@@ -493,7 +496,9 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
         });
     });
 
-    this.enableNotification();
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      void this.enableNotification();
+    }
     this.calculateWidthDependentElements();
   }
 
@@ -528,19 +533,12 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
     return [fragment, null];
   }
 
-  subscribeToNotifications() {
-    if (environment.production) {
-      this.http.get('/rest/v1/webpush/vapidkeys').pipe(
-        map(jwk => exportKeysFromJWK(jwk).public),
-        mergeMap(publicKey =>
-          from(
-            this.swPush.requestSubscription({
-              serverPublicKey: publicKey
-            })
-        )),
-        mergeMap(sub => this.http.post('/rest/v1/webpush/subscribe', sub))
-      ).subscribe();
-    }
+  private async subscribeToNotifications(): Promise<void> {
+    const keys = await lastValueFrom(this.http.get('/rest/v1/webpush/vapidkeys'));
+    const subscription = await this.swPush.requestSubscription({
+      serverPublicKey: exportKeysFromJWK(keys).public
+    });
+    await lastValueFrom(this.http.post('/rest/v1/webpush/subscribe', subscription));
   }
 
   dontShowMessagePane() {
@@ -1437,26 +1435,32 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
     }
   }
 
-  get showNotificationButton() {
-    let showButton = false;
-    try {
-      showButton = Notification.permission !== 'granted';
-    } catch (e) {
-      // No notification API on Safari iOS!
-      showButton = false;
-    }
-    return navigator.serviceWorker && showButton;
+  get showNotificationButton(): boolean {
+    return environment.production &&
+      this.swPush.isEnabled &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission !== 'denied' &&
+      !this.notificationRegistrationInProgress &&
+      !this.notificationsRegistered;
   }
 
-  async enableNotification() {
-    console.log('request notification permission');
+  async enableNotification(): Promise<void> {
+    if (!this.showNotificationButton) return;
 
+    this.notificationRegistrationInProgress = true;
     try {
-      const result = await Notification.requestPermission();
-      console.log('Notification.permission', Notification.permission);
-      if (result === 'granted') this.subscribeToNotifications();
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+      if (permission === 'granted') {
+        // The browser permission can outlive a failed registration with Runbox.
+        await this.subscribeToNotifications();
+        this.notificationsRegistered = true;
+      }
     } catch (error) {
-      console.error(error);
+      console.error('Could not enable notifications', error);
+    } finally {
+      this.notificationRegistrationInProgress = false;
     }
   }
 }
