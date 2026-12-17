@@ -16,8 +16,7 @@ describe('Ordering products', () => {
             .and('contain', 'Runbox Test')
             .and('contain', '13.37 EUR');
 
-        cy.contains('mat-expansion-panel-header', 'Other payment methods').click();
-        cy.get('button#payDirectly').click();
+        cy.get('#otherPaymentMethods #payDirectly').should('be.visible').click();
         cy.url().should('include', '/account/receipt');
     });
 

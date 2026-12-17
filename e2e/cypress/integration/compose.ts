@@ -134,10 +134,7 @@ describe('Composing emails', () => {
         cy.contains('Runbox 7 Contacts');
         cy.contains('Patrick Postcode').click();
         cy.contains('Send an email to this address').click();
-        // NB if we skip checking exist, we get an issue clicking the button
-        // not loaded??
-        cy.get('button[mattooltip="Close draft"').should('exist');
-        cy.get('button[mattooltip="Close draft"').click();
+        cy.get('#closeDraft').should('be.visible').click();
         cy.location().should((loc) => {
             expect(loc.pathname).to.eq('/contacts/id-mr-postcode');
             expect(loc.search).to.eq('');
