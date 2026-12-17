@@ -17,11 +17,13 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Router, ActivatedRoute } from '@angular/router';
 import { RunboxWebmailAPI } from '../rmmapi/rbwebmail';
 import { DraftDeskService, DraftFormModel } from './draftdesk.service';
 import { RecipientsService } from './recipients.service';
+import { EMPTY, Subscription } from 'rxjs';
+import { filter, map, switchMap, take } from 'rxjs/operators';
 
 const MAX_DRAFTS_IN_VIEW = 10;
 
@@ -30,11 +32,12 @@ const MAX_DRAFTS_IN_VIEW = 10;
     providers: [RecipientsService],
     styleUrls: ['draftdesk.component.scss']
 })
-export class DraftDeskComponent implements OnInit {
+export class DraftDeskComponent implements OnInit, OnDestroy {
     public draftModelsInView: DraftFormModel[] = [];
     public hasMoreDrafts = false;
     public currentMaxDraftsInView: number = MAX_DRAFTS_IN_VIEW;
     private hasInitialized = false;
+    private readonly subscriptions = new Subscription();
 
     constructor(
         public rmmapi: RunboxWebmailAPI,
@@ -42,30 +45,37 @@ export class DraftDeskComponent implements OnInit {
         private route: ActivatedRoute,
         public draftDeskservice: DraftDeskService) {
 
-        this.draftDeskservice.draftModels.subscribe(
-            drafts => this.updateDraftsInView(),
+        this.subscriptions.add(this.draftDeskservice.draftModels.subscribe(
+            () => this.updateDraftsInView(),
             err => console.log(err)
-        );
+        ));
     }
 
     ngOnInit() {
-        this.route.queryParams
-            .subscribe(params => {
-                if (params['to']) {
-                    this.draftDeskservice.newDraft(
-                        DraftFormModel.create(-1, this.draftDeskservice.fromsSubject.value[0], params['to'], '')
-                    ).then(() => this.updateDraftsInView());
-                } else if (params['new']) {
-                    // Can't create a new draft until froms has been loaded
-                    // FIXME: This needs to only happen once (after froms loaded)
-                    this.draftDeskservice.fromsSubject.subscribe((froms) => {
-                        if (froms.length > 0 && !this.hasInitialized) {
-                            this.newDraft();
-                            this.hasInitialized = true;
-                        }
-                    });
+        this.subscriptions.add(this.route.queryParams.pipe(
+            switchMap(params => {
+                const recipient: string = params['to'] || null;
+                if (!recipient && (!params['new'] || this.hasInitialized)) {
+                    return EMPTY;
                 }
-            });
+
+                // A contact link can open the Draft Desk before sender identities are loaded.
+                return this.draftDeskservice.fromsSubject.pipe(
+                    filter(froms => froms.length > 0),
+                    take(1),
+                    map(() => recipient),
+                );
+            }),
+        ).subscribe(recipient => {
+            if (!recipient) {
+                this.hasInitialized = true;
+            }
+            this.newDraft(recipient);
+        }));
+    }
+
+    ngOnDestroy(): void {
+        this.subscriptions.unsubscribe();
     }
 
     updateDraftsInView() {
@@ -119,9 +129,9 @@ export class DraftDeskComponent implements OnInit {
         this.router.navigate(['/']);
     }
 
-    newDraft() {
-        this.draftDeskservice.newDraft(DraftFormModel.create(-1, this.draftDeskservice.fromsSubject.value[0], null, ''));
-        this.updateDraftsInView();
+    newDraft(recipient: string = null) {
+        const draft = DraftFormModel.create(-1, this.draftDeskservice.fromsSubject.value[0], recipient, '');
+        this.draftDeskservice.newDraft(draft).then(() => this.updateDraftsInView());
     }
 
     showMore() {
